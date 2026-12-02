@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useCartStore } from "@/store/cartStore";
 import { trackMetaEvent, generateEventId, getCookie } from "@/lib/pixel";
+import type { PaymentMethodConfig } from "@/lib/types";
 import styles from "./Checkout.module.css";
 
 function formatPakistaniPhone(input: string): string {
@@ -41,12 +42,31 @@ function formatPakistaniPhone(input: string): string {
   return `+92${cleaned}`;
 }
 
-const DELIVERY_FEE = 200;
+const DEFAULT_DELIVERY_FEE = 200;
+const FALLBACK_PAYMENT_METHODS: PaymentMethodConfig[] = [
+  {
+    id: "cod",
+    label: "Cash On Delivery (COD)",
+    enabled: true,
+    instructions: "Pay in cash when your parcel is delivered to your doorstep.",
+  },
+];
 
 export function CheckoutClient() {
   const { items, getTotalPrice, clearCart } = useCartStore();
+  const [deliveryFee, setDeliveryFee] = useState(DEFAULT_DELIVERY_FEE);
+  const [freeShippingThreshold, setFreeShippingThreshold] = useState(0);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodConfig[]>(FALLBACK_PAYMENT_METHODS);
+  const [selectedPaymentId, setSelectedPaymentId] = useState<string>("cod");
+  const [paymentRef, setPaymentRef] = useState<string>("");
   const subtotal = getTotalPrice();
-  const totalAmount = items.length > 0 ? subtotal + DELIVERY_FEE : 0;
+  const effectiveDeliveryFee =
+    items.length === 0
+      ? 0
+      : freeShippingThreshold > 0 && subtotal >= freeShippingThreshold
+        ? 0
+        : deliveryFee;
+  const totalAmount = items.length > 0 ? subtotal + effectiveDeliveryFee : 0;
   const [mounted, setMounted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -68,6 +88,22 @@ export function CheckoutClient() {
 
   useEffect(() => {
     setMounted(true);
+
+    fetch("/api/settings")
+      .then((res) => res.json())
+      .then((data) => {
+        if (typeof data.deliveryFee === "number" && data.deliveryFee >= 0) {
+          setDeliveryFee(data.deliveryFee);
+        }
+        if (typeof data.freeShippingThreshold === "number" && data.freeShippingThreshold >= 0) {
+          setFreeShippingThreshold(data.freeShippingThreshold);
+        }
+        if (Array.isArray(data.paymentMethods) && data.paymentMethods.length > 0) {
+          setPaymentMethods(data.paymentMethods);
+          setSelectedPaymentId(data.paymentMethods[0].id);
+        }
+      })
+      .catch(() => {});
 
     if (items.length > 0) {
       trackMetaEvent("InitiateCheckout", {
@@ -162,9 +198,13 @@ export function CheckoutClient() {
             quantity: item.quantity,
             variantId: item.id,
           })),
-          shippingFee: DELIVERY_FEE,
-          note: form.note,
-          paymentMethod: "Cash On Delivery (COD)",
+          shippingFee: effectiveDeliveryFee,
+          note: paymentRef.trim()
+            ? `${form.note ? form.note + " | " : ""}Payment Ref: ${paymentRef.trim()}`
+            : form.note,
+          paymentMethod:
+            paymentMethods.find((m) => m.id === selectedPaymentId)?.label ||
+            "Cash On Delivery (COD)",
           eventId: purchaseEventId,
           fbp,
           fbc,
@@ -175,7 +215,7 @@ export function CheckoutClient() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.error || "Failed to place order on Shopify");
+        throw new Error(data.error || "Failed to place order. Please try again.");
       }
 
       // Track browser Purchase event with identical event ID for perfect deduplication
@@ -266,7 +306,7 @@ export function CheckoutClient() {
 
               <div className={styles.costRow} style={{ marginBottom: "10px" }}>
                 <span>Delivery Charges</span>
-                <span style={{ color: "var(--ink, #20201D)", fontWeight: 600 }}>Rs. {DELIVERY_FEE} (Standard Nationwide)</span>
+                <span style={{ color: "var(--ink, #20201D)", fontWeight: 600 }}>Rs. {deliveryFee.toLocaleString()} (Standard Nationwide)</span>
               </div>
 
               <div className={styles.costRow} style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid rgba(32,32,29,0.08)" }}>
@@ -441,15 +481,67 @@ export function CheckoutClient() {
             </div>
 
             <h2 className={styles.sectionTitle} style={{ marginTop: "36px" }}>3. Payment Method</h2>
-            <div className={styles.paymentCard}>
-              <div className={styles.paymentInfo}>
-                <div className={styles.radioSelected} />
-                <div>
-                  <div className={styles.paymentTitle}>Cash on Delivery (COD)</div>
-                  <div className={styles.paymentSubtitle}>Pay in cash when your parcel is delivered to your doorstep.</div>
-                </div>
-              </div>
-              {/* <span className={styles.tagPill}>Verified</span> */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              {paymentMethods.map((method) => {
+                const isSelected = selectedPaymentId === method.id;
+                return (
+                  <div
+                    key={method.id}
+                    className={styles.paymentCard}
+                    onClick={() => setSelectedPaymentId(method.id)}
+                    style={{
+                      cursor: "pointer",
+                      borderColor: isSelected ? "var(--gold, #c8943a)" : undefined,
+                      flexDirection: "column",
+                      alignItems: "stretch",
+                      gap: "10px",
+                    }}
+                  >
+                    <div className={styles.paymentInfo}>
+                      <div
+                        className={styles.radioSelected}
+                        style={{
+                          opacity: isSelected ? 1 : 0.25,
+                          borderColor: isSelected ? undefined : "#999",
+                        }}
+                      />
+                      <div>
+                        <div className={styles.paymentTitle}>{method.label}</div>
+                        <div className={styles.paymentSubtitle}>
+                          {method.instructions || "Pay securely for your order."}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isSelected && method.id !== "cod" && (
+                      <div
+                        style={{
+                          padding: "12px",
+                          borderRadius: "8px",
+                          background: "rgba(255,255,255,0.04)",
+                          border: "1px solid rgba(255,255,255,0.08)",
+                          fontSize: "13px",
+                          lineHeight: 1.6,
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {method.bankName && <div><strong>Bank:</strong> {method.bankName}</div>}
+                        {method.accountTitle && <div><strong>Account Title:</strong> {method.accountTitle}</div>}
+                        {method.accountNumber && <div><strong>Account / IBAN:</strong> {method.accountNumber}</div>}
+                        <div style={{ marginTop: "8px" }}>
+                          <input
+                            type="text"
+                            className={styles.input}
+                            placeholder="Transaction / Reference ID (optional)"
+                            value={paymentRef}
+                            onChange={(e) => setPaymentRef(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
           </div>
@@ -493,7 +585,9 @@ export function CheckoutClient() {
                   </div>
                   <div className={styles.costRow}>
                     <span>Delivery Charges</span>
-                    <span className={styles.deliveryFee}>Rs. {DELIVERY_FEE.toLocaleString()}</span>
+                    <span className={styles.deliveryFee}>
+                      {effectiveDeliveryFee === 0 ? "FREE" : `Rs. ${effectiveDeliveryFee.toLocaleString()}`}
+                    </span>
                   </div>
                 </div>
 
@@ -507,11 +601,13 @@ export function CheckoutClient() {
                   disabled={submitting || items.length === 0}
                   className={styles.submitBtn}
                 >
-                  {submitting ? "Placing Order..." : "Confirm & Place Order (COD)"}
+                  {submitting
+                    ? "Placing Order..."
+                    : `Confirm & Place Order (${paymentMethods.find((m) => m.id === selectedPaymentId)?.label || "COD"})`}
                 </button>
 
                 <div className={styles.guaranteeRow}>
-                  <Truck size={14} /> Insured 3–5 Day Delivery across Pakistan (Rs. 200)
+                  <Truck size={14} /> Insured 3–5 Day Delivery across Pakistan ({effectiveDeliveryFee === 0 ? "Free" : `Rs. ${effectiveDeliveryFee}`})
                 </div>
                 <div className={styles.guaranteeRow}>
                   <ShieldCheck size={14} /> 100% Quality Inspected before dispatch

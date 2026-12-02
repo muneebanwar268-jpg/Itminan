@@ -2,12 +2,8 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import styles from "./layout.module.css";
-import { SmoothScrollProvider } from "@/components/providers/SmoothScrollProvider";
-import { CartDrawer } from "@/components/ecommerce/CartDrawer";
-import { Navbar } from "@/components/navigation/Navbar";
-import { AnnouncementBar } from "@/components/sections/AnnouncementBar";
+import { StorefrontChrome } from "@/components/providers/StorefrontChrome";
 import { MetaPixel } from "@/components/analytics/MetaPixel";
-import { WhatsAppFloat } from "@/components/ui/WhatsAppFloat";
 
 const geistSans = Geist({
   variable: "--font-sans",
@@ -44,13 +40,7 @@ export default function RootLayout({
     >
       <body suppressHydrationWarning className={styles.body}>
         <MetaPixel />
-        <SmoothScrollProvider>
-          <AnnouncementBar />
-          <Navbar />
-          {children}
-          <CartDrawer />
-          <WhatsAppFloat />
-        </SmoothScrollProvider>
+        <StorefrontChrome>{children}</StorefrontChrome>
       </body>
     </html>
   );
