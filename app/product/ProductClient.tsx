@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Truck, ChevronDown, Palette, Sparkles, Gem, Ruler, ShieldCheck } from "lucide-react";
 import { useCartStore } from "@/store/cartStore";
 import { useRouter } from "next/navigation";
-import type { StoreProduct } from "@/lib/shopify-admin";
+import type { StoreProduct } from "@/lib/types";
 import { trackMetaEvent } from "@/lib/pixel";
 import styles from "./ProductClient.module.css";
 
@@ -76,10 +76,10 @@ export function ProductClient({ product: initialProduct }: ProductClientProps) {
   }, []);
 
   const fallbackVariants: NonNullable<StoreProduct['variants']> = [
-    { id: "gid://shopify/ProductVariant/49071507669224", title: "1 Bag", price: 1300, compareAtPrice: 1884, availableForSale: true, image: "/images/bag-front.jpg" },
-    { id: "gid://shopify/ProductVariant/49071507701992", title: "2 Bags", price: 1999, compareAtPrice: 2999, availableForSale: true, image: "/images/bag-front.jpg" },
-    { id: "gid://shopify/ProductVariant/49071507734760", title: "3 Bags", price: 2499, compareAtPrice: 4199, availableForSale: true, image: "/images/bag-front.jpg" },
-    { id: "gid://shopify/ProductVariant/49071507767528", title: "5 Bags", price: 3399, compareAtPrice: 5999, availableForSale: true, image: "/images/bag-front.jpg" },
+    { id: "bag-1", title: "1 Bag", price: 1300, compareAtPrice: 1884, stock: 100, availableForSale: true, image: "/images/bag-front.jpg" },
+    { id: "bag-2", title: "2 Bags", price: 1999, compareAtPrice: 2999, stock: 100, availableForSale: true, image: "/images/bag-front.jpg" },
+    { id: "bag-3", title: "3 Bags", price: 2499, compareAtPrice: 4199, stock: 100, availableForSale: true, image: "/images/bag-front.jpg" },
+    { id: "bag-5", title: "5 Bags", price: 3399, compareAtPrice: 5999, stock: 100, availableForSale: true, image: "/images/bag-front.jpg" },
   ];
 
   const variants = (product?.variants && product.variants.length > 0)

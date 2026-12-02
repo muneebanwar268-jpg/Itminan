@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { fetchAdminProducts, fetchAdminProduct } from '@/lib/shopify-admin';
+import { getPublicProduct, getPublicProducts } from '@/lib/products';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -16,19 +16,20 @@ export async function GET(request: Request) {
     const handle = searchParams.get('handle');
 
     if (handle) {
-      const product = await fetchAdminProduct(handle);
+      const product = await getPublicProduct(handle);
       return NextResponse.json({ product }, { headers: NO_CACHE_HEADERS });
     }
 
-    const products = await fetchAdminProducts(10);
+    const products = await getPublicProducts(20);
     return NextResponse.json(
       { products, product: products[0] },
       { headers: NO_CACHE_HEADERS }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch products';
     console.error('[API Products] Failed to retrieve products:', error);
     return NextResponse.json(
-      { error: error.message || 'Failed to fetch products from Shopify store' },
+      { error: message },
       { status: 500, headers: NO_CACHE_HEADERS }
     );
   }

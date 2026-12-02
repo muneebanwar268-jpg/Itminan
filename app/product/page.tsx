@@ -2,7 +2,7 @@ import React from 'react';
 import { ProductClient } from './ProductClient';
 import { WhyUs } from '@/components/sections/WhyUs';
 import { Footer } from '@/components/sections/Footer';
-import { fetchAdminProduct } from '@/lib/shopify-admin';
+import { getPublicProduct } from '@/lib/products';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export default async function ProductPage() {
-  const product = await fetchAdminProduct();
+  const product = await getPublicProduct();
 
   return (
     <main>

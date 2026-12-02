@@ -67,4 +67,21 @@ export async function uploadImageToCloudinary(
   });
 }
 
+export async function deleteImageFromCloudinary(publicId: string): Promise<void> {
+  if (!publicId || !isCloudinaryConfigured()) return;
+
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+    secure: true,
+  });
+
+  try {
+    await cloudinary.uploader.destroy(publicId);
+  } catch (error) {
+    console.warn(`[Cloudinary] Failed to delete asset "${publicId}":`, error);
+  }
+}
+
 export default cloudinary;
