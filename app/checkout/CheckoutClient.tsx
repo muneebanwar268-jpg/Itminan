@@ -8,10 +8,10 @@ import {
   ShieldCheck, 
   Truck, 
   CheckCircle2, 
-  Banknote, 
-  Lock, 
   ShoppingBag,
-  ArrowRight
+  ArrowRight,
+  Upload,
+  X
 } from "lucide-react";
 import { useCartStore } from "@/store/cartStore";
 import { trackMetaEvent, generateEventId, getCookie } from "@/lib/pixel";
@@ -43,11 +43,22 @@ function formatPakistaniPhone(input: string): string {
 }
 
 const DEFAULT_DELIVERY_FEE = 200;
+const MAX_RECEIPT_SIZE = 8 * 1024 * 1024; // 8MB
+const ALLOWED_RECEIPT_TYPES = [
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+];
+
 const FALLBACK_PAYMENT_METHODS: PaymentMethodConfig[] = [
   {
     id: "cod",
     label: "Cash On Delivery (COD)",
     enabled: true,
+    fee: DEFAULT_DELIVERY_FEE,
     instructions: "Pay in cash when your parcel is delivered to your doorstep.",
   },
 ];
@@ -57,15 +68,20 @@ export function CheckoutClient() {
   const [deliveryFee, setDeliveryFee] = useState(DEFAULT_DELIVERY_FEE);
   const [freeShippingThreshold, setFreeShippingThreshold] = useState(0);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodConfig[]>(FALLBACK_PAYMENT_METHODS);
-  const [selectedPaymentId, setSelectedPaymentId] = useState<string>("cod");
+  const [selectedPaymentId, setSelectedPaymentId] = useState<PaymentMethodConfig["id"]>("cod");
   const [paymentRef, setPaymentRef] = useState<string>("");
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const subtotal = getTotalPrice();
+  const selectedPaymentMethod = paymentMethods.find((m) => m.id === selectedPaymentId);
+  const methodBaseFee =
+    typeof selectedPaymentMethod?.fee === "number" ? selectedPaymentMethod.fee : deliveryFee;
   const effectiveDeliveryFee =
     items.length === 0
       ? 0
       : freeShippingThreshold > 0 && subtotal >= freeShippingThreshold
         ? 0
-        : deliveryFee;
+        : methodBaseFee;
   const totalAmount = items.length > 0 ? subtotal + effectiveDeliveryFee : 0;
   const [mounted, setMounted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -146,6 +162,46 @@ export function CheckoutClient() {
     }
   };
 
+  useEffect(() => {
+    return () => {
+      if (receiptPreviewUrl) {
+        URL.revokeObjectURL(receiptPreviewUrl);
+      }
+    };
+  }, [receiptPreviewUrl]);
+
+  const handleReceiptChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!ALLOWED_RECEIPT_TYPES.includes(file.type.toLowerCase())) {
+      setErrorMessage("Unsupported image format. Please upload JPG, PNG, WEBP, or HEIC.");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size > MAX_RECEIPT_SIZE) {
+      setErrorMessage("Receipt image exceeds the 8MB limit. Please upload a smaller image.");
+      e.target.value = "";
+      return;
+    }
+
+    setErrorMessage(null);
+    if (receiptPreviewUrl) {
+      URL.revokeObjectURL(receiptPreviewUrl);
+    }
+    setReceiptFile(file);
+    setReceiptPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const clearReceipt = () => {
+    if (receiptPreviewUrl) {
+      URL.revokeObjectURL(receiptPreviewUrl);
+    }
+    setReceiptFile(null);
+    setReceiptPreviewUrl(null);
+  };
+
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
@@ -160,6 +216,13 @@ export function CheckoutClient() {
       return;
     }
 
+    if (selectedPaymentId !== "cod" && !receiptFile) {
+      setErrorMessage(
+        "Please upload a screenshot or photo of your payment receipt before placing the order."
+      );
+      return;
+    }
+
     setSubmitting(true);
 
     // Generate shared event ID for 100% CAPI & Pixel deduplication
@@ -169,47 +232,51 @@ export function CheckoutClient() {
     const currentUrl = typeof window !== "undefined" ? window.location.href : "https://itminaan.pk/checkout";
 
     try {
+      const payload = {
+        customer: {
+          firstName: form.firstName,
+          lastName: form.lastName || form.firstName,
+          email: form.email,
+          phone: form.phone,
+        },
+        shippingAddress: {
+          address1: form.address,
+          address2: form.apartment,
+          city: form.city,
+          province: form.province,
+          zip: form.postalCode || "00000",
+          country: "Pakistan",
+          phone: form.phone,
+        },
+        items: items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          variantTitle: item.variantTitle,
+          price: item.price,
+          quantity: item.quantity,
+          variantId: item.id,
+        })),
+        shippingFee: effectiveDeliveryFee,
+        note: paymentRef.trim()
+          ? `${form.note ? form.note + " | " : ""}Payment Ref: ${paymentRef.trim()}`
+          : form.note,
+        paymentMethodId: selectedPaymentId,
+        paymentMethod: selectedPaymentMethod?.label || "Cash On Delivery (COD)",
+        eventId: purchaseEventId,
+        fbp,
+        fbc,
+        eventSourceUrl: currentUrl,
+      };
+
+      const formData = new FormData();
+      formData.append("payload", JSON.stringify(payload));
+      if (selectedPaymentId !== "cod" && receiptFile) {
+        formData.append("receipt", receiptFile);
+      }
+
       const response = await fetch("/api/order/create", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          customer: {
-            firstName: form.firstName,
-            lastName: form.lastName || form.firstName,
-            email: form.email,
-            phone: form.phone,
-          },
-          shippingAddress: {
-            address1: form.address,
-            address2: form.apartment,
-            city: form.city,
-            province: form.province,
-            zip: form.postalCode || "00000",
-            country: "Pakistan",
-            phone: form.phone,
-          },
-          items: items.map((item) => ({
-            id: item.id,
-            name: item.name,
-            variantTitle: item.variantTitle,
-            price: item.price,
-            quantity: item.quantity,
-            variantId: item.id,
-          })),
-          shippingFee: effectiveDeliveryFee,
-          note: paymentRef.trim()
-            ? `${form.note ? form.note + " | " : ""}Payment Ref: ${paymentRef.trim()}`
-            : form.note,
-          paymentMethod:
-            paymentMethods.find((m) => m.id === selectedPaymentId)?.label ||
-            "Cash On Delivery (COD)",
-          eventId: purchaseEventId,
-          fbp,
-          fbc,
-          eventSourceUrl: currentUrl,
-        }),
+        body: formData,
       });
 
       const data = await response.json();
@@ -289,7 +356,9 @@ export function CheckoutClient() {
 
               <div className={styles.costRow} style={{ marginBottom: "10px" }}>
                 <span>Payment Method</span>
-                <span style={{ color: "var(--ink, #20201D)", fontWeight: 600 }}>Cash on Delivery (COD)</span>
+                <span style={{ color: "var(--ink, #20201D)", fontWeight: 600 }}>
+                  {orderResult.paymentMethod || "Cash On Delivery (COD)"}
+                </span>
               </div>
 
               <div className={styles.costRow} style={{ marginBottom: "10px" }}>
@@ -306,11 +375,19 @@ export function CheckoutClient() {
 
               <div className={styles.costRow} style={{ marginBottom: "10px" }}>
                 <span>Delivery Charges</span>
-                <span style={{ color: "var(--ink, #20201D)", fontWeight: 600 }}>Rs. {deliveryFee.toLocaleString()} (Standard Nationwide)</span>
+                <span style={{ color: "var(--ink, #20201D)", fontWeight: 600 }}>
+                  {Number(orderResult.shippingFee ?? 0) === 0
+                    ? "FREE"
+                    : `Rs. ${Number(orderResult.shippingFee).toLocaleString()}`}
+                </span>
               </div>
 
               <div className={styles.costRow} style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid rgba(32,32,29,0.08)" }}>
-                <span style={{ fontSize: "1rem", fontWeight: 600, color: "var(--ink, #20201D)" }}>Total Due on Delivery</span>
+                <span style={{ fontSize: "1rem", fontWeight: 600, color: "var(--ink, #20201D)" }}>
+                  {orderResult.paymentMethodId && orderResult.paymentMethodId !== "cod"
+                    ? "Total Paid"
+                    : "Total Due on Delivery"}
+                </span>
                 <span style={{ fontSize: "1.2rem", fontWeight: 800, color: "var(--ink, #20201D)" }}>
                   Rs. {Number(orderResult.totalPrice).toLocaleString()}
                 </span>
@@ -484,6 +561,11 @@ export function CheckoutClient() {
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               {paymentMethods.map((method) => {
                 const isSelected = selectedPaymentId === method.id;
+                const rawMethodFee = typeof method.fee === "number" ? method.fee : deliveryFee;
+                const displayMethodFee =
+                  freeShippingThreshold > 0 && subtotal >= freeShippingThreshold
+                    ? 0
+                    : rawMethodFee;
                 return (
                   <div
                     key={method.id}
@@ -494,48 +576,102 @@ export function CheckoutClient() {
                       borderColor: isSelected ? "var(--gold, #c8943a)" : undefined,
                       flexDirection: "column",
                       alignItems: "stretch",
-                      gap: "10px",
+                      gap: "12px",
                     }}
                   >
-                    <div className={styles.paymentInfo}>
-                      <div
-                        className={styles.radioSelected}
-                        style={{
-                          opacity: isSelected ? 1 : 0.25,
-                          borderColor: isSelected ? undefined : "#999",
-                        }}
-                      />
-                      <div>
-                        <div className={styles.paymentTitle}>{method.label}</div>
-                        <div className={styles.paymentSubtitle}>
-                          {method.instructions || "Pay securely for your order."}
+                    <div className={styles.paymentHeaderRow}>
+                      <div className={styles.paymentInfo}>
+                        <div
+                          className={styles.radioSelected}
+                          style={{
+                            opacity: isSelected ? 1 : 0.25,
+                            borderColor: isSelected ? undefined : "#999",
+                          }}
+                        />
+                        <div>
+                          <div className={styles.paymentTitle}>{method.label}</div>
+                          <div className={styles.paymentSubtitle}>
+                            {method.instructions || "Pay securely for your order."}
+                          </div>
                         </div>
                       </div>
+                      <span className={styles.tagPill}>
+                        {displayMethodFee === 0
+                          ? "Free Delivery"
+                          : `Rs. ${displayMethodFee.toLocaleString()}`}
+                      </span>
                     </div>
 
                     {isSelected && method.id !== "cod" && (
                       <div
-                        style={{
-                          padding: "12px",
-                          borderRadius: "8px",
-                          background: "rgba(255,255,255,0.04)",
-                          border: "1px solid rgba(255,255,255,0.08)",
-                          fontSize: "13px",
-                          lineHeight: 1.6,
-                        }}
+                        className={styles.paymentDetailsBox}
                         onClick={(e) => e.stopPropagation()}
                       >
                         {method.bankName && <div><strong>Bank:</strong> {method.bankName}</div>}
                         {method.accountTitle && <div><strong>Account Title:</strong> {method.accountTitle}</div>}
                         {method.accountNumber && <div><strong>Account / IBAN:</strong> {method.accountNumber}</div>}
-                        <div style={{ marginTop: "8px" }}>
+
+                        <div style={{ marginTop: "10px" }}>
+                          <label className={styles.label} style={{ display: "block", marginBottom: "6px" }}>
+                            Transaction / Reference ID (Optional)
+                          </label>
                           <input
                             type="text"
                             className={styles.input}
-                            placeholder="Transaction / Reference ID (optional)"
+                            placeholder="e.g. TRX-123456789"
                             value={paymentRef}
                             onChange={(e) => setPaymentRef(e.target.value)}
                           />
+                        </div>
+
+                        <div style={{ marginTop: "12px" }}>
+                          <label className={styles.label} style={{ display: "block", marginBottom: "6px" }}>
+                            Upload Payment Receipt / Screenshot *
+                          </label>
+                          {!receiptPreviewUrl ? (
+                            <label className={styles.receiptUploadLabel}>
+                              <Upload size={16} />
+                              <span>Choose Receipt Image (JPG, PNG, WEBP, max 8MB)</span>
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                                onChange={handleReceiptChange}
+                                style={{ display: "none" }}
+                              />
+                            </label>
+                          ) : (
+                            <div className={styles.receiptPreviewCard}>
+                              <img
+                                src={receiptPreviewUrl}
+                                alt="Payment receipt preview"
+                                className={styles.receiptThumb}
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div
+                                  style={{
+                                    fontWeight: 600,
+                                    fontSize: "13px",
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    maxWidth: "200px",
+                                  }}
+                                >
+                                  {receiptFile?.name || "Receipt uploaded"}
+                                </div>
+                                <div style={{ fontSize: "11px", color: "#15803d", fontWeight: 600 }}>
+                                  Ready to submit
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={clearReceipt}
+                                className={styles.receiptRemoveBtn}
+                              >
+                                <X size={13} /> Remove
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}

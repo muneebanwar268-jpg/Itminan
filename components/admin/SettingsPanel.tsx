@@ -221,13 +221,27 @@ export function SettingsPanel({ section = "all" }: SettingsPanelProps) {
                       />
                       <span>{method.label}</span>
                     </label>
-                    <span
-                      className={`${styles.statusBadge} ${
-                        method.enabled ? styles.statusDelivered : styles.statusCancelled
-                      }`}
-                    >
-                      {method.enabled ? "Enabled" : "Disabled"}
-                    </span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: "#4a4843",
+                          background: "rgba(32, 32, 29, 0.06)",
+                          padding: "3px 9px",
+                          borderRadius: 999,
+                        }}
+                      >
+                        {(method.fee ?? 0) === 0 ? "Free" : `Rs. ${(method.fee ?? 0).toLocaleString()}`}
+                      </span>
+                      <span
+                        className={`${styles.statusBadge} ${
+                          method.enabled ? styles.statusDelivered : styles.statusCancelled
+                        }`}
+                      >
+                        {method.enabled ? "Enabled" : "Disabled"}
+                      </span>
+                    </div>
                   </div>
 
                   {method.enabled && (
@@ -241,6 +255,23 @@ export function SettingsPanel({ section = "all" }: SettingsPanelProps) {
                             updatePaymentMethod(method.id, { label: e.target.value })
                           }
                         />
+                      </div>
+                      <div className={styles.field}>
+                        <label className={styles.label}>Delivery / Payment Fee (PKR)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          className={styles.input}
+                          value={method.fee ?? 0}
+                          onChange={(e) =>
+                            updatePaymentMethod(method.id, {
+                              fee: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                        />
+                        <span style={{ fontSize: 11, color: "#6b6560" }}>
+                          Set to 0 for free delivery with this payment method.
+                        </span>
                       </div>
                       <div className={styles.field}>
                         <label className={styles.label}>Checkout Instructions</label>

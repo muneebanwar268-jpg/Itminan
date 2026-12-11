@@ -35,6 +35,26 @@ function renderItemsRowsHtml(order: OrderRecord): string {
     .join('');
 }
 
+function renderPaymentReceiptHtml(order: OrderRecord): string {
+  const receiptUrl = order.paymentReceipt?.url;
+  if (!receiptUrl) return '';
+  return `
+    <div style="margin-top:16px;padding:14px;background:#faf9f6;border:1px solid #e6e3dc;border-radius:8px;">
+      <div style="font-size:13px;font-weight:700;color:#20201d;margin-bottom:8px;">
+        Payment Receipt / Transaction Screenshot
+      </div>
+      <a href="${receiptUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;">
+        <img src="${receiptUrl}" alt="Payment Receipt" style="max-width:100%;max-height:280px;border-radius:6px;border:1px solid #e4e4e7;display:block;" />
+      </a>
+      <div style="margin-top:8px;font-size:12px;">
+        <a href="${receiptUrl}" target="_blank" rel="noopener noreferrer" style="color:#9a6b24;font-weight:600;text-decoration:underline;">
+          View Full-Size Receipt
+        </a>
+      </div>
+    </div>
+  `;
+}
+
 export async function sendCustomerOrderConfirmationEmail(order: OrderRecord): Promise<void> {
   const toEmail = order.customer.email?.trim();
   if (!toEmail) return;
@@ -79,6 +99,7 @@ export async function sendCustomerOrderConfirmationEmail(order: OrderRecord): Pr
           ${order.shippingAddress.city}${order.shippingAddress.province ? `, ${order.shippingAddress.province}` : ''}<br/>
           Phone: ${order.customer.phone}
         </div>
+        ${renderPaymentReceiptHtml(order)}
       </div>
     </div>
   `;
@@ -132,10 +153,12 @@ export async function sendAdminNewOrderAlertEmail(
           ${order.shippingAddress.address1}${order.shippingAddress.address2 ? `, ${order.shippingAddress.address2}` : ''}<br/>
           ${order.shippingAddress.city}${order.shippingAddress.province ? `, ${order.shippingAddress.province}` : ''}<br/>
           <strong>Payment:</strong> ${order.paymentMethod}<br/>
+          <strong>Delivery / Payment Fee:</strong> ${order.shippingFee === 0 ? 'FREE' : formatPKR(order.shippingFee)}<br/>
           ${order.note ? `<strong>Customer Note:</strong> ${order.note}<br/>` : ''}
         </div>
+        ${renderPaymentReceiptHtml(order)}
 
-        <a href="${adminLink}" style="display:inline-block;background:#18181b;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600;">
+        <a href="${adminLink}" style="display:inline-block;margin-top:16px;background:#18181b;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600;">
           Open Admin Dashboard
         </a>
       </div>

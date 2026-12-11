@@ -10,32 +10,36 @@ export const DEFAULT_PAYMENT_METHODS: PaymentMethodConfig[] = [
     id: 'cod',
     label: 'Cash On Delivery (COD)',
     enabled: true,
+    fee: 200,
     instructions: 'Pay in cash to the rider when your order arrives.',
   },
   {
     id: 'bank_transfer',
     label: 'Bank Transfer',
     enabled: false,
+    fee: 0,
     bankName: '',
     accountTitle: '',
     accountNumber: '',
-    instructions: 'Transfer the total amount to our bank account and share the reference ID below.',
+    instructions: 'Transfer the total amount to our bank account and upload your payment receipt below.',
   },
   {
     id: 'easypaisa',
     label: 'Easypaisa',
     enabled: false,
+    fee: 0,
     accountTitle: '',
     accountNumber: '',
-    instructions: 'Send payment via Easypaisa and enter the transaction ID below.',
+    instructions: 'Send payment via Easypaisa and upload your transaction screenshot below.',
   },
   {
     id: 'jazzcash',
     label: 'JazzCash',
     enabled: false,
+    fee: 0,
     accountTitle: '',
     accountNumber: '',
-    instructions: 'Send payment via JazzCash and enter the transaction ID below.',
+    instructions: 'Send payment via JazzCash and upload your transaction screenshot below.',
   },
 ];
 
@@ -48,9 +52,12 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   paymentMethods: DEFAULT_PAYMENT_METHODS,
 };
 
-function mergePaymentMethods(raw: unknown): PaymentMethodConfig[] {
+function mergePaymentMethods(raw: unknown, fallbackCodFee = 200): PaymentMethodConfig[] {
   if (!Array.isArray(raw) || raw.length === 0) {
-    return DEFAULT_PAYMENT_METHODS;
+    return DEFAULT_PAYMENT_METHODS.map((def) => ({
+      ...def,
+      fee: def.id === 'cod' ? fallbackCodFee : def.fee ?? 0,
+    }));
   }
   const byId = new Map<string, PaymentMethodConfig>();
   for (const item of raw) {
@@ -61,7 +68,13 @@ function mergePaymentMethods(raw: unknown): PaymentMethodConfig[] {
   }
   return DEFAULT_PAYMENT_METHODS.map((def) => {
     const saved = byId.get(def.id);
-    return saved ? { ...def, ...saved } : def;
+    const defaultFee = def.id === 'cod' ? fallbackCodFee : def.fee ?? 0;
+    const rawFee = saved?.fee;
+    const sanitizedFee =
+      typeof rawFee === 'number' && Number.isFinite(rawFee) && rawFee >= 0
+        ? Math.round(rawFee)
+        : defaultFee;
+    return saved ? { ...def, ...saved, fee: sanitizedFee } : { ...def, fee: defaultFee };
   });
 }
 
@@ -77,11 +90,13 @@ export async function getStoreSettings(): Promise<StoreSettings> {
       return DEFAULT_STORE_SETTINGS;
     }
 
+    const deliveryFee =
+      typeof doc.deliveryFee === 'number' && doc.deliveryFee >= 0 ? doc.deliveryFee : 200;
+
     return {
       storeName:
         typeof doc.storeName === 'string' && doc.storeName.trim() ? doc.storeName : 'ITMINAAN',
-      deliveryFee:
-        typeof doc.deliveryFee === 'number' && doc.deliveryFee >= 0 ? doc.deliveryFee : 200,
+      deliveryFee,
       freeShippingThreshold:
         typeof doc.freeShippingThreshold === 'number' && doc.freeShippingThreshold >= 0
           ? doc.freeShippingThreshold
@@ -92,7 +107,7 @@ export async function getStoreSettings(): Promise<StoreSettings> {
           : process.env.ADMIN_ALERT_EMAIL || '',
       sendStatusEmails:
         typeof doc.sendStatusEmails === 'boolean' ? doc.sendStatusEmails : true,
-      paymentMethods: mergePaymentMethods(doc.paymentMethods),
+      paymentMethods: mergePaymentMethods(doc.paymentMethods, deliveryFee),
       updatedAt: doc.updatedAt ? new Date(doc.updatedAt as string | Date).toISOString() : undefined,
     };
   } catch (error) {
@@ -107,17 +122,19 @@ export async function updateStoreSettings(
   const db = await getDb();
   const current = await getStoreSettings();
 
+  const nextDeliveryFee =
+    typeof updates.deliveryFee === 'number' &&
+    !Number.isNaN(updates.deliveryFee) &&
+    updates.deliveryFee >= 0
+      ? Math.round(updates.deliveryFee)
+      : current.deliveryFee;
+
   const nextSettings: StoreSettings = {
     storeName:
       typeof updates.storeName === 'string' && updates.storeName.trim()
         ? updates.storeName.trim()
         : current.storeName,
-    deliveryFee:
-      typeof updates.deliveryFee === 'number' &&
-      !Number.isNaN(updates.deliveryFee) &&
-      updates.deliveryFee >= 0
-        ? Math.round(updates.deliveryFee)
-        : current.deliveryFee,
+    deliveryFee: nextDeliveryFee,
     freeShippingThreshold:
       typeof updates.freeShippingThreshold === 'number' &&
       !Number.isNaN(updates.freeShippingThreshold) &&
@@ -133,7 +150,7 @@ export async function updateStoreSettings(
         ? updates.sendStatusEmails
         : current.sendStatusEmails,
     paymentMethods: updates.paymentMethods
-      ? mergePaymentMethods(updates.paymentMethods)
+      ? mergePaymentMethods(updates.paymentMethods, nextDeliveryFee)
       : current.paymentMethods,
     updatedAt: new Date().toISOString(),
   };

@@ -21,6 +21,8 @@ function mapDocToOrder(doc: Record<string, unknown>): OrderRecord {
     shippingFee: Number(doc.shippingFee) || 0,
     totalPrice: Number(doc.totalPrice) || 0,
     paymentMethod: String(doc.paymentMethod || 'Cash On Delivery (COD)'),
+    paymentMethodId: doc.paymentMethodId as OrderRecord['paymentMethodId'],
+    paymentReceipt: doc.paymentReceipt as OrderRecord['paymentReceipt'],
     status: (doc.status as OrderRecord['status']) || 'Pending',
     note: doc.note ? String(doc.note) : '',
     adminNote: doc.adminNote ? String(doc.adminNote) : '',

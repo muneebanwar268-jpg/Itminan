@@ -159,7 +159,25 @@ export function OrdersPanel({
             ) : (
               filteredOrders.map((order) => (
                 <tr key={order.id}>
-                  <td style={{ fontWeight: 700 }}>{order.orderNumber}</td>
+                  <td style={{ fontWeight: 700 }}>
+                    <div>{order.orderNumber}</div>
+                    {order.paymentReceipt?.url && (
+                      <span
+                        style={{
+                          display: "inline-block",
+                          marginTop: 4,
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: "#166534",
+                          background: "#dcfce7",
+                          padding: "2px 6px",
+                          borderRadius: 999,
+                        }}
+                      >
+                        Receipt
+                      </span>
+                    )}
+                  </td>
                   <td>
                     <div style={{ fontWeight: 600 }}>
                       {order.customer.firstName} {order.customer.lastName}
@@ -266,6 +284,55 @@ export function OrdersPanel({
             {selectedOrder.note && (
               <div style={{ padding: 12, background: "#fef3c7", borderRadius: 8, fontSize: 13, marginBottom: 16 }}>
                 <strong>Customer Note:</strong> {selectedOrder.note}
+              </div>
+            )}
+
+            {selectedOrder.paymentReceipt?.url && (
+              <div
+                style={{
+                  padding: 14,
+                  background: "#fafaf7",
+                  border: "1px solid rgba(32, 32, 29, 0.12)",
+                  borderRadius: 10,
+                  marginBottom: 18,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginBottom: 10,
+                  }}
+                >
+                  <div className={styles.label}>Payment Receipt / Screenshot</div>
+                  <a
+                    href={selectedOrder.paymentReceipt.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: 12, fontWeight: 600, color: "#9a6b24", textDecoration: "underline" }}
+                  >
+                    Open Full Image
+                  </a>
+                </div>
+                <a
+                  href={selectedOrder.paymentReceipt.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ display: "inline-block" }}
+                >
+                  <img
+                    src={selectedOrder.paymentReceipt.url}
+                    alt={`Payment receipt for ${selectedOrder.orderNumber}`}
+                    style={{
+                      maxWidth: "100%",
+                      maxHeight: 320,
+                      borderRadius: 8,
+                      border: "1px solid rgba(32, 32, 29, 0.1)",
+                      objectFit: "contain",
+                    }}
+                  />
+                </a>
               </div>
             )}
 
