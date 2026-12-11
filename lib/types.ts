@@ -83,6 +83,11 @@ export interface OrderRecord {
   shippingFee: number;
   totalPrice: number;
   paymentMethod: string;
+  paymentMethodId?: PaymentMethodConfig['id'];
+  paymentReceipt?: {
+    url: string;
+    publicId?: string;
+  };
   status: OrderStatus;
   note?: string;
   adminNote?: string;
@@ -94,6 +99,7 @@ export interface PaymentMethodConfig {
   id: 'cod' | 'bank_transfer' | 'jazzcash' | 'easypaisa';
   label: string;
   enabled: boolean;
+  fee?: number;
   instructions?: string;
   accountTitle?: string;
   accountNumber?: string;

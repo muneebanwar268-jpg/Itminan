@@ -1,13 +1,25 @@
 import type { Filter } from 'mongodb';
 import { NextResponse } from 'next/server';
 import { getDb, isMongoConfigured } from '@/lib/mongodb';
+import { ensureDefaultProductSeeded } from '@/lib/products';
 import { getStoreSettings } from '@/lib/settings';
+import { isCloudinaryConfigured, uploadImageToCloudinary } from '@/lib/cloudinary';
 import { sendMetaCapiEvent } from '@/lib/meta-capi';
 import {
   sendAdminNewOrderAlertEmail,
   sendCustomerOrderConfirmationEmail,
 } from '@/lib/email';
 import type { OrderLineItem, OrderRecord, ProductVariant } from '@/lib/types';
+
+const MAX_RECEIPT_SIZE = 8 * 1024 * 1024; // 8MB
+const ALLOWED_RECEIPT_TYPES = [
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+];
 
 function normalizePakistaniPhone(phone: string): string {
   const cleaned = phone.trim().replace(/[^\d+]/g, '');
@@ -42,18 +54,48 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    let body: Record<string, unknown>;
+    let receiptFile: File | null = null;
+
+    const contentType = request.headers.get('content-type') || '';
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await request.formData();
+      const rawPayload = formData.get('payload');
+      if (typeof rawPayload !== 'string' || !rawPayload.trim()) {
+        return NextResponse.json({ error: 'Invalid order payload.' }, { status: 400 });
+      }
+      body = JSON.parse(rawPayload) as Record<string, unknown>;
+      const rawReceipt = formData.get('receipt');
+      if (rawReceipt && typeof rawReceipt === 'object' && 'size' in rawReceipt && (rawReceipt as File).size > 0) {
+        receiptFile = rawReceipt as File;
+      }
+    } else {
+      body = (await request.json()) as Record<string, unknown>;
+    }
+
     const {
       customer,
       shippingAddress,
       items,
       note,
       paymentMethod,
+      paymentMethodId,
       eventId,
       fbp,
       fbc,
       eventSourceUrl,
-    } = body;
+    } = body as {
+      customer?: Record<string, unknown>;
+      shippingAddress?: Record<string, unknown>;
+      items?: Array<Record<string, unknown>>;
+      note?: string;
+      paymentMethod?: string;
+      paymentMethodId?: string;
+      eventId?: string;
+      fbp?: string;
+      fbc?: string;
+      eventSourceUrl?: string;
+    };
 
     if (!customer || !customer.firstName || !customer.phone) {
       return NextResponse.json(
@@ -77,10 +119,54 @@ export async function POST(request: Request) {
     }
 
     const db = await getDb();
+    await ensureDefaultProductSeeded();
     const settings = await getStoreSettings();
-    const deliveryPrice = settings.deliveryFee;
 
-    // Fetch active products to validate variant prices/availability when present in DB
+    const enabledMethods = settings.paymentMethods.filter((m) => m.enabled);
+    const matchedMethod =
+      enabledMethods.find((m) => m.id === paymentMethodId) ||
+      enabledMethods.find(
+        (m) => paymentMethod && m.label.toLowerCase() === String(paymentMethod).trim().toLowerCase()
+      ) ||
+      enabledMethods[0] ||
+      settings.paymentMethods.find((m) => m.id === 'cod') ||
+      settings.paymentMethods[0];
+
+    const resolvedPaymentMethodId = matchedMethod?.id || 'cod';
+    const resolvedPaymentMethodLabel = matchedMethod?.label || String(paymentMethod || 'Cash On Delivery (COD)');
+    const deliveryPrice =
+      typeof matchedMethod?.fee === 'number' && matchedMethod.fee >= 0
+        ? matchedMethod.fee
+        : settings.deliveryFee;
+
+    if (resolvedPaymentMethodId !== 'cod') {
+      if (!receiptFile) {
+        return NextResponse.json(
+          { error: 'Please upload a payment receipt or transaction screenshot for online payments.' },
+          { status: 400 }
+        );
+      }
+      if (!ALLOWED_RECEIPT_TYPES.includes(receiptFile.type.toLowerCase())) {
+        return NextResponse.json(
+          { error: `Unsupported receipt format (${receiptFile.type}). Please upload JPG, PNG, WEBP, or HEIC.` },
+          { status: 400 }
+        );
+      }
+      if (receiptFile.size > MAX_RECEIPT_SIZE) {
+        return NextResponse.json(
+          { error: 'Receipt image exceeds the 8MB limit.' },
+          { status: 400 }
+        );
+      }
+      if (!isCloudinaryConfigured()) {
+        return NextResponse.json(
+          { error: 'Image upload service is not configured. Please contact support or use Cash On Delivery.' },
+          { status: 503 }
+        );
+      }
+    }
+
+    // Fetch active products to strictly enforce DB prices & availability
     const dbProducts = await db.collection('products').find({ active: { $ne: false } }).toArray();
     const variantLookup = new Map<string, { productId: string; productTitle: string; variant: ProductVariant }>();
     for (const prod of dbProducts) {
@@ -97,41 +183,69 @@ export async function POST(request: Request) {
 
     const normalizedItems: OrderLineItem[] = [];
     for (const item of items) {
-      const quantity = Math.max(1, Number(item.quantity) || 1);
-      const variantId = String(item.variantId || item.id || '');
+      const rawQty = Number(item?.quantity);
+      if (!Number.isFinite(rawQty) || !Number.isInteger(rawQty) || rawQty < 1 || rawQty > 100) {
+        return NextResponse.json(
+          { error: 'Invalid item quantity. Quantity must be a whole number between 1 and 100.' },
+          { status: 400 }
+        );
+      }
+      const quantity = rawQty;
+      const variantId = String(item?.variantId || item?.id || '').trim();
       const matched = variantLookup.get(variantId);
 
-      if (matched) {
-        const stock = typeof matched.variant.stock === 'number' ? matched.variant.stock : 100;
-        const available = matched.variant.availableForSale !== false && stock > 0;
-        if (!available) {
-          return NextResponse.json(
-            { error: `"${matched.productTitle} (${matched.variant.title})" is currently out of stock.` },
-            { status: 400 }
-          );
-        }
-        normalizedItems.push({
-          productId: matched.productId,
-          variantId,
-          title: matched.variant.title
-            ? `${matched.productTitle} (${matched.variant.title})`
-            : matched.productTitle,
-          variantTitle: matched.variant.title,
-          quantity,
-          price: Number(matched.variant.price) || Number(item.price) || 1300,
-          image: matched.variant.image || item.image,
-        });
-      } else {
-        const baseName = item.name || item.title || 'Handcrafted Handbag';
-        normalizedItems.push({
-          variantId: variantId || undefined,
-          title: item.variantTitle ? `${baseName} (${item.variantTitle})` : baseName,
-          variantTitle: item.variantTitle,
-          quantity,
-          price: Number(item.price) || 1300,
-          image: item.image,
-        });
+      if (!matched) {
+        return NextResponse.json(
+          { error: 'One or more items in your cart are invalid or no longer available. Please refresh your cart.' },
+          { status: 400 }
+        );
       }
+
+      const stock = typeof matched.variant.stock === 'number' ? matched.variant.stock : 100;
+      const available = matched.variant.availableForSale !== false && stock > 0;
+      if (!available) {
+        return NextResponse.json(
+          { error: `"${matched.productTitle} (${matched.variant.title})" is currently out of stock.` },
+          { status: 400 }
+        );
+      }
+      if (quantity > stock) {
+        return NextResponse.json(
+          { error: `Only ${stock} unit(s) available for "${matched.productTitle} (${matched.variant.title})".` },
+          { status: 400 }
+        );
+      }
+
+      const dbPrice = Number(matched.variant.price);
+      if (!Number.isFinite(dbPrice) || dbPrice < 0) {
+        return NextResponse.json(
+          { error: `Invalid product pricing configured for "${matched.productTitle}".` },
+          { status: 500 }
+        );
+      }
+
+      normalizedItems.push({
+        productId: matched.productId,
+        variantId,
+        title: matched.variant.title
+          ? `${matched.productTitle} (${matched.variant.title})`
+          : matched.productTitle,
+        variantTitle: matched.variant.title,
+        quantity,
+        price: dbPrice,
+        image: matched.variant.image || (typeof item.image === 'string' ? item.image : undefined),
+      });
+    }
+
+    let uploadedReceipt: { url: string; publicId?: string } | undefined;
+    if (resolvedPaymentMethodId !== 'cod' && receiptFile) {
+      const arrayBuffer = await receiptFile.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+      const uploaded = await uploadImageToCloudinary(buffer, 'itminan/receipts');
+      uploadedReceipt = {
+        url: uploaded.url,
+        publicId: uploaded.publicId,
+      };
     }
 
     const subtotal = normalizedItems.reduce((sum, it) => sum + it.price * it.quantity, 0);
@@ -165,7 +279,9 @@ export async function POST(request: Request) {
       subtotal,
       shippingFee: effectiveDeliveryFee,
       totalPrice,
-      paymentMethod: paymentMethod || 'Cash On Delivery (COD)',
+      paymentMethod: resolvedPaymentMethodLabel,
+      paymentMethodId: resolvedPaymentMethodId,
+      ...(uploadedReceipt ? { paymentReceipt: uploadedReceipt } : {}),
       status: 'Pending' as const,
       note: note ? String(note).trim() : '',
       adminNote: '',
@@ -208,6 +324,8 @@ export async function POST(request: Request) {
       shippingFee: orderDoc.shippingFee,
       totalPrice: orderDoc.totalPrice,
       paymentMethod: orderDoc.paymentMethod,
+      paymentMethodId: orderDoc.paymentMethodId,
+      paymentReceipt: uploadedReceipt,
       status: orderDoc.status,
       note: orderDoc.note,
       adminNote: orderDoc.adminNote,
@@ -280,6 +398,9 @@ export async function POST(request: Request) {
         totalPrice: String(createdOrder.totalPrice),
         subtotal: createdOrder.subtotal,
         shippingFee: createdOrder.shippingFee,
+        paymentMethod: createdOrder.paymentMethod,
+        paymentMethodId: createdOrder.paymentMethodId,
+        paymentReceipt: createdOrder.paymentReceipt,
         status: createdOrder.status,
       },
     });

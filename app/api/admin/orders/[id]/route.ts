@@ -53,6 +53,8 @@ export async function PATCH(
       shippingFee: Number(updated!.shippingFee) || 0,
       totalPrice: Number(updated!.totalPrice) || 0,
       paymentMethod: String(updated!.paymentMethod || 'Cash On Delivery (COD)'),
+      paymentMethodId: updated!.paymentMethodId as OrderRecord['paymentMethodId'],
+      paymentReceipt: updated!.paymentReceipt as OrderRecord['paymentReceipt'],
       status: updated!.status,
       note: updated!.note || '',
       adminNote: updated!.adminNote || '',
